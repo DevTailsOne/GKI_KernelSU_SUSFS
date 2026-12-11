@@ -287,6 +287,35 @@ jobs:
           sublevel: ${{ steps.extract.outputs.sublevel }}
           root_flavor: ${{ inputs.root_flavor }}
 
+      - name: Harden selinux_hide setprocattr (EACCES for app UIDs)
+        shell: bash
+        run: |
+          set -euo pipefail
+          f="${{ github.workspace }}/kernel/KernelSU-Next/kernel/feature/selinux_hide.c"
+          if [ ! -f "$f" ]; then echo "no KernelSU-Next checkout, skip"; exit 0; fi
+          python3 - "$f" <<'PY'
+          import io, sys
+          p = sys.argv[1]
+          s = io.open(p, encoding="utf-8").read()
+          if "setprocattr EACCES for app uid" in s:
+              print("already patched, nothing to do")
+              sys.exit(0)
+          a = "int __nocfi my_setprocattr(const char *name, void *value, size_t size)\n{\n"
+          g = (
+              "    /* Hardening: deny app-domain (uid >= 10000) writes to attr/current\n"
+              "     * before any context parsing, except for the su binary. */\n"
+              "    if (current_uid().val >= 10000 && !strcmp(name, \"current\") &&\n"
+              "        strncmp(current->comm, \"su\", 3) != 0) {\n"
+              "        pr_info_ratelimited(\"selinux_hide: setprocattr EACCES for app uid\\n\");\n"
+              "        return -EACCES;\n"
+              "    }\n\n"
+          )
+          if s.count(a) != 1:
+              sys.exit("anchor count=%d" % s.count(a))
+          io.open(p, "w", encoding="utf-8").write(s.replace(a, a + g, 1))
+          print("patched", p)
+          PY
+          grep -n -A2 "setprocattr EACCES" "$f"
       - name: Baseband Guard
         if: (contains(inputs.feature_set, 'BBG') || inputs.feature_set == 'All')
         uses: ./.github/actions/bbg
