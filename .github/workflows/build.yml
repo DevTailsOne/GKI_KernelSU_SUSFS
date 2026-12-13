@@ -469,6 +469,34 @@ jobs:
           print("patched", p)
           PY
           grep -n -A5 "EACCES for app uid" "$f"
+      - name: Neutralize selinux_hide backup-parser timing (EACCES for app UIDs)
+        shell: bash
+        run: |
+          set -euo pipefail
+          f="${{ github.workspace }}/kernel/KernelSU-Next/kernel/feature/selinux_hide.c"
+          [ -f "$f" ] || { echo "selinux_hide.c not found at $f" >&2; exit 1; }
+          python3 - "$f" <<'PY'
+          import io, sys
+          p = sys.argv[1]
+          s = io.open(p, encoding="utf-8").read()
+          if "backup-parser EACCES" in s:
+              print("already patched")
+              sys.exit(0)
+          anchor = "int __nocfi my_setprocattr(const char *name, void *value, size_t size)\n{\n"
+          guard = ("\t/* Neutralize the KSU backup-parser timing channel: reject app-domain\n"
+                   "\t * attr/current writes before the context is parsed, so the detector\n"
+                   "\t * cannot compare ksu-vs-invalid parse latencies. */\n"
+                   "\tif (!strcmp(name, \"current\") && current_uid().val >= 10000 &&\n"
+                   "\t    strncmp(current->comm, \"su\", 3) != 0) {\n"
+                   "\t\tpr_info_ratelimited(\"selinux_hide: backup-parser EACCES for app uid\\n\");\n"
+                   "\t\treturn -EACCES;\n"
+                   "\t}\n\n")
+          if s.count(anchor) != 1:
+              sys.exit("anchor count=%d (SUSFS may have replaced selinux_hide.c with a legacy copy)" % s.count(anchor))
+          io.open(p, "w", encoding="utf-8").write(s.replace(anchor, anchor + guard, 1))
+          print("patched", p)
+          PY
+          grep -n -A4 "backup-parser EACCES" "$f"
       - name: Build Normal Kernel
         env:
           SOURCE_DATE_EPOCH: ${{ env.SOURCE_DATE_EPOCH }}
