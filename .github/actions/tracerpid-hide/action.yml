@@ -1,0 +1,11 @@
+name: 'Apply TracerPid Hide Patch'
+description: 'Report TracerPid 0 for global init so the crash_dump I/O ptrace probe does not flag ReZygisk'
+runs:
+  using: 'composite'
+  steps:
+    - name: Apply TracerPid hide patch
+      shell: bash
+      working-directory: ${{ github.workspace }}/kernel/common
+      run: |
+        set -euo pipefail
+        patch -p1 -F 3 < "${{ github.workspace }}/.github/patches/gki_tracerpid_hide.patch"

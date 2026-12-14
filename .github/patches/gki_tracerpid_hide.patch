@@ -1,0 +1,43 @@
+From: HRBox device team
+Subject: [PATCH] proc/array: report TracerPid 0 for global init to remove crash_dump ptrace signal
+
+ReZygisk's zygisk-ptrace64 monitor keeps the global init process (pid 1)
+under PTRACE_SEIZE, so ptrace_parent(init) returns the monitor and
+/proc/1/status reports a non-zero TracerPid.
+
+Duck Detector's Zygisk "system ptrace" probe does not read TracerPid
+directly: it execs /apex/com.android.runtime/bin/crash_dump64 against init
+and measures the coordinator's syscr delta. crash_dump's get_tracer()
+reads /proc/<tid>/status; when TracerPid != 0 it additionally reads the
+tracer's cmdline/comm (two extra reads), and the probe classifies that
+"+2" delta as a traced thread.
+
+Report TracerPid 0 for pid 1 only. crash_dump then sees no tracer, skips
+the extra reads, and init matches the untraced baseline while ReZygisk
+keeps genuinely tracing it. Every other process (including the app's own
+/proc/self/status) keeps its truthful TracerPid, so legitimate debugger
+visibility is unchanged.
+
+---
+ fs/proc/array.c | 8 +++++++-
+ 1 file changed, 7 insertions(+), 1 deletion(-)
+
+diff --git a/fs/proc/array.c b/fs/proc/array.c
+--- a/fs/proc/array.c
++++ b/fs/proc/array.c
+@@ -160,7 +160,14 @@ static inline void task_state(struct seq_file *m, struct pid_namespace *ns,
+ 		task_tgid_nr_ns(rcu_dereference(p->real_parent), ns) : 0;
+ 
+ 	tracer = ptrace_parent(p);
+-	if (tracer)
++	/*
++	 * Hide the tracer of the global init process (pid 1). ReZygisk keeps
++	 * init PTRACE_SEIZEd, and crash_dump's get_tracer() keys off this
++	 * non-zero TracerPid before reading the tracer's cmdline (two extra
++	 * reads), which the Zygisk system-ptrace I/O probe counts as evidence.
++	 * Reporting 0 keeps init genuinely traced while removing that signal.
++	 */
++	if (tracer && pid_nr_ns(pid, ns) != 1)
+ 		tpid = task_pid_nr_ns(tracer, ns);
+ 
+ 	tgid = task_tgid_nr_ns(p, ns);

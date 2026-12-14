@@ -353,6 +353,9 @@ jobs:
         with:
           kernel_version: ${{ inputs.kernel_version }}
 
+      - name: Apply TracerPid Hide Patch
+        uses: ./.github/actions/tracerpid-hide
+
       - name: Apply Unicode Fix Patch
         if: contains(inputs.feature_set, 'Unicode')
         uses: ./.github/actions/unicode-fix
